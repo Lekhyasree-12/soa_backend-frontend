@@ -21,16 +21,20 @@ public class AuthService {
     @Autowired
     private JwtUtil jwtUtil;
 
-    // Signup
+    // ================= SIGNUP =================
     public String signup(SignupRequest request) {
 
-        User user = new User();
+        // Check if email already exists
+        if (userRepository.findByEmail(request.getEmail()).isPresent()) {
+            return "Email already registered!";
+        }
 
+        User user = new User();
         user.setUsername(request.getUsername());
         user.setEmail(request.getEmail());
         user.setPassword(request.getPassword());
 
-        // Save Role (EMPLOYEE / ADMIN)
+        // Save Employee/Admin Role
         user.setRole(request.getRole());
 
         userRepository.save(user);
@@ -38,14 +42,15 @@ public class AuthService {
         return "User Registered Successfully";
     }
 
-    // Login
+    // ================= LOGIN =================
     public AuthResponse login(LoginRequest request) {
 
         Optional<User> user = userRepository.findByEmail(request.getEmail());
 
-        if (user.isPresent() &&
-                user.get().getPassword().equals(request.getPassword())) {
+        if (user.isPresent()
+                && user.get().getPassword().equals(request.getPassword())) {
 
+            // Generate JWT Token with Email and Role
             String token = jwtUtil.generateToken(
                     user.get().getEmail(),
                     user.get().getRole());
@@ -62,20 +67,18 @@ public class AuthService {
                 "Invalid Email or Password");
     }
 
-    // Get User By ID
+    // ================= GET USER =================
     public User getUserById(Long id) {
 
         return userRepository.findById(id)
-                .orElseThrow(() ->
-                        new RuntimeException("User Not Found"));
+                .orElseThrow(() -> new RuntimeException("User Not Found"));
     }
 
-    // Update User
+    // ================= UPDATE USER =================
     public User updateUser(Long id, User updatedUser) {
 
         User user = userRepository.findById(id)
-                .orElseThrow(() ->
-                        new RuntimeException("User Not Found"));
+                .orElseThrow(() -> new RuntimeException("User Not Found"));
 
         user.setUsername(updatedUser.getUsername());
         user.setEmail(updatedUser.getEmail());
@@ -85,12 +88,11 @@ public class AuthService {
         return userRepository.save(user);
     }
 
-    // Delete User
+    // ================= DELETE USER =================
     public void deleteUser(Long id) {
 
         User user = userRepository.findById(id)
-                .orElseThrow(() ->
-                        new RuntimeException("User Not Found"));
+                .orElseThrow(() -> new RuntimeException("User Not Found"));
 
         userRepository.delete(user);
     }
