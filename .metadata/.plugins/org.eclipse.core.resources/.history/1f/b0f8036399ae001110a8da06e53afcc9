@@ -1,0 +1,18 @@
+spring.application.name=authservice
+server.port=8081
+
+eureka.client.service-url.defaultZone=http://localhost:9000/eureka
+
+# PostgreSQL
+spring.datasource.driver-class-name=org.postgresql.Driver
+spring.datasource.url=jdbc:postgresql://localhost:5432/expenseanalytics_db
+spring.datasource.username=postgres
+spring.datasource.password=admin
+
+# JPA
+spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect
+spring.jpa.hibernate.ddl-auto=update
+
+# JWT Configuration
+jwt.secret=SpendWiseSecretKeyForCorporateExpenseAnalytics2026
+jwt.expiration=3600000

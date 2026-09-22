@@ -1,0 +1,28 @@
+package soa.controller;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.*;
+
+import soa.dto.LoginRequest;
+import soa.dto.SignupRequest;
+import soa.service.AuthService;
+
+@RestController
+@RequestMapping("/auth")
+public class AuthController {
+
+    @Autowired
+    private AuthService authService;
+
+    // Signup API
+    @PostMapping("/signup")
+    public String signup(@RequestBody SignupRequest request) {
+        return authService.signup(request);
+    }
+
+    // Login API
+    @PostMapping("/login")
+    public String login(@RequestBody LoginRequest request) {
+        return authService.login(request);
+    }
+}

@@ -1,0 +1,27 @@
+spring.application.name=gatewayp
+server.port=8000
+
+# Eureka
+eureka.client.service-url.defaultZone=http://localhost:9000/eureka
+
+# Gateway Routes
+
+# Auth Service
+spring.cloud.gateway.server.webmvc.routes[0].id=authservice
+spring.cloud.gateway.server.webmvc.routes[0].uri=lb://AUTHSERVICE
+spring.cloud.gateway.server.webmvc.routes[0].predicates[0]=Path=/auth/**
+
+# Expense Service
+spring.cloud.gateway.server.webmvc.routes[1].id=expenseservice
+spring.cloud.gateway.server.webmvc.routes[1].uri=lb://EXPENSESERVICE
+spring.cloud.gateway.server.webmvc.routes[1].predicates[0]=Path=/expenses/**
+
+# Category Service
+spring.cloud.gateway.server.webmvc.routes[2].id=categoryservice
+spring.cloud.gateway.server.webmvc.routes[2].uri=lb://CATEGORYSERVICE
+spring.cloud.gateway.server.webmvc.routes[2].predicates[0]=Path=/categories/**
+
+# Report Service
+spring.cloud.gateway.server.webmvc.routes[3].id=reportservice
+spring.cloud.gateway.server.webmvc.routes[3].uri=lb://REPORTSERVICE
+spring.cloud.gateway.server.webmvc.routes[3].predicates[0]=Path=/reports/**

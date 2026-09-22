@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<qualifiedTypeNameHistroy>
+    <fullyQualifiedTypeName name="org.springframework.boot.security.autoconfigure.SecurityProperties.User"/>
+    <fullyQualifiedTypeName name="soa.repository.UserRepository"/>
+    <fullyQualifiedTypeName name="soa.dto.SignupRequest"/>
+    <fullyQualifiedTypeName name="soa.entity.User"/>
+    <fullyQualifiedTypeName name="java.security.Key"/>
+    <fullyQualifiedTypeName name="soa.dto.LoginRequest"/>
+</qualifiedTypeNameHistroy>
