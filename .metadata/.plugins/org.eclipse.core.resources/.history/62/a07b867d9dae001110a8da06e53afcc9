@@ -1,0 +1,33 @@
+spring.application.name=gatewayp
+server.port=8000
+
+# Eureka
+eureka.client.service-url.defaultZone=http://localhost:9000/eureka
+eureka.client.register-with-eureka=true
+eureka.client.fetch-registry=true
+
+# JWT
+jwt.secret=SpendWiseSecretKeyForCorporateExpenseAnalytics2026
+jwt.expiration=3600000
+
+# Gateway Routes
+
+# Auth Service
+spring.cloud.gateway.mvc.routes[0].id=authservice
+spring.cloud.gateway.mvc.routes[0].uri=lb://AUTHSERVICE
+spring.cloud.gateway.mvc.routes[0].predicates[0]=Path=/auth/**
+
+# Expense Service
+spring.cloud.gateway.mvc.routes[1].id=expenseservice
+spring.cloud.gateway.mvc.routes[1].uri=lb://EXPENSESERVICE
+spring.cloud.gateway.mvc.routes[1].predicates[0]=Path=/expenses/**
+
+# Category Service
+spring.cloud.gateway.mvc.routes[2].id=categoryservice
+spring.cloud.gateway.mvc.routes[2].uri=lb://CATEGORYSERVICE
+spring.cloud.gateway.mvc.routes[2].predicates[0]=Path=/categories/**
+
+# Report Service
+spring.cloud.gateway.mvc.routes[3].id=reportservice
+spring.cloud.gateway.mvc.routes[3].uri=lb://REPORTSERVICE
+spring.cloud.gateway.mvc.routes[3].predicates[0]=Path=/reports/**

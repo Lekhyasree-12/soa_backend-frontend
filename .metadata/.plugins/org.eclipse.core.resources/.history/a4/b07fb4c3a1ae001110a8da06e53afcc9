@@ -1,0 +1,30 @@
+package soa.config;
+
+import static org.springframework.cloud.gateway.server.mvc.handler.GatewayRouterFunctions.route;
+import static org.springframework.cloud.gateway.server.mvc.filter.BeforeFilterFunctions.uri;
+import static org.springframework.web.servlet.function.RequestPredicates.path;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.servlet.function.RouterFunction;
+import org.springframework.web.servlet.function.ServerResponse;
+
+@Configuration
+public class GatewayRoutesConfig {
+
+    @Bean
+    public RouterFunction<ServerResponse> gatewayRoutes() {
+
+        return route("authservice")
+                .route(path("/auth/**"), uri("http://localhost:8081"))
+
+                .and(route("expenseservice")
+                        .route(path("/expenses/**"), uri("http://localhost:8082")))
+
+                .and(route("categoryservice")
+                        .route(path("/categories/**"), uri("http://localhost:8083")))
+
+                .and(route("reportservice")
+                        .route(path("/reports/**"), uri("http://localhost:8084")));
+    }
+}

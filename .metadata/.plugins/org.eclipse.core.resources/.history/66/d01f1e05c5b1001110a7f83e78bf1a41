@@ -1,0 +1,59 @@
+package soa.security;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
+import org.springframework.security.config.Customizer;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.web.SecurityFilterChain;
+
+@Configuration
+public class SecurityConfig {
+
+    @Bean
+    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+
+        http.csrf(csrf -> csrf.disable())
+
+            .authorizeHttpRequests(auth -> auth
+
+                // Public APIs
+                .requestMatchers("/auth/signup", "/auth/login").permitAll()
+
+                // USER (EMPLOYEE) - VIEW ONLY
+                .requestMatchers(HttpMethod.GET,
+                        "/categories/**",
+                        "/expenses/**",
+                        "/reports/**",
+                        "/auth/user/**")
+                .hasAnyRole("EMPLOYEE", "ADMIN")
+
+                // ADMIN ONLY - CREATE / UPDATE / DELETE
+                .requestMatchers(HttpMethod.POST,
+                        "/categories/**",
+                        "/expenses/**",
+                        "/reports/**")
+                .hasRole("ADMIN")
+
+                .requestMatchers(HttpMethod.PUT,
+                        "/categories/**",
+                        "/expenses/**",
+                        "/reports/**",
+                        "/auth/update/**")
+                .hasRole("ADMIN")
+
+                .requestMatchers(HttpMethod.DELETE,
+                        "/categories/**",
+                        "/expenses/**",
+                        "/reports/**",
+                        "/auth/delete/**")
+                .hasRole("ADMIN")
+
+                .anyRequest().authenticated()
+            )
+
+            .httpBasic(Customizer.withDefaults());
+
+        return http.build();
+    }
+}
