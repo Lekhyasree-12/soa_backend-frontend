@@ -17,7 +17,12 @@ public class ExpenseController {
 
     // Add Expense
     @PostMapping("/add")
-    public Expense addExpense(@RequestBody Expense expense) {
+    public Expense addExpense(@RequestBody Expense expense,
+                              @RequestHeader(value = "X-User-Email", required = false) String userEmail) {
+        if ((expense.getEmployeeEmail() == null || expense.getEmployeeEmail().isBlank())
+                && userEmail != null && !userEmail.isBlank()) {
+            expense.setEmployeeEmail(userEmail.trim());
+        }
         return expenseService.addExpense(expense);
     }
 

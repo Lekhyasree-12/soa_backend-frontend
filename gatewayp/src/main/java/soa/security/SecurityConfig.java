@@ -34,6 +34,9 @@ public class SecurityConfig {
                 // Public APIs
                 .requestMatchers("/auth/signup", "/auth/login").permitAll()
 
+                // ADMIN ONLY - Employee Spending Analytics (must precede general /budgets/** GET rule)
+                .requestMatchers(HttpMethod.GET, "/budgets/analysis/employees/**").hasRole("ADMIN")
+
                 // EMPLOYEE + ADMIN (View)
                 .requestMatchers(HttpMethod.GET,
                         "/categories/**",

@@ -93,4 +93,10 @@ public class BudgetController {
     public List<Integer> getAvailableYears() {
         return budgetAnalysisService.getAvailableYears();
     }
+
+    @GetMapping("/analysis/employees")
+    public EmployeeSpendingAnalysisResponse getEmployeeSpendingAnalysis(
+            @RequestParam(required = false) Integer year) {
+        return budgetAnalysisService.getEmployeeSpendingAnalysis(year);
+    }
 }

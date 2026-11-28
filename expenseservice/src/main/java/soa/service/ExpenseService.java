@@ -37,6 +37,10 @@ public class ExpenseService {
             update.setAmount(expense.getAmount());
             update.setCategory(expense.getCategory());
             update.setExpenseDate(expense.getExpenseDate());
+            if (expense.getEmployeeEmail() != null) {
+                String trimmed = expense.getEmployeeEmail().trim();
+                update.setEmployeeEmail(trimmed.isEmpty() ? null : trimmed);
+            }
 
             return expenseRepository.save(update);
         }

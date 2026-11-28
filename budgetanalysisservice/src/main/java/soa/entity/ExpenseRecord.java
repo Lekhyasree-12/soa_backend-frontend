@@ -24,15 +24,23 @@ public class ExpenseRecord {
 
     private LocalDate expenseDate;
 
+    private String employeeEmail;
+
     public ExpenseRecord() {
     }
 
     public ExpenseRecord(Long id, String title, Double amount, String category, LocalDate expenseDate) {
+        this(id, title, amount, category, expenseDate, null);
+    }
+
+    public ExpenseRecord(Long id, String title, Double amount, String category,
+                         LocalDate expenseDate, String employeeEmail) {
         this.id = id;
         this.title = title;
         this.amount = amount;
         this.category = category;
         this.expenseDate = expenseDate;
+        this.employeeEmail = employeeEmail;
     }
 
     public Long getId() {
@@ -53,5 +61,9 @@ public class ExpenseRecord {
 
     public LocalDate getExpenseDate() {
         return expenseDate;
+    }
+
+    public String getEmployeeEmail() {
+        return employeeEmail;
     }
 }

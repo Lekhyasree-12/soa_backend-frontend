@@ -4,8 +4,10 @@ import org.springframework.stereotype.Service;
 import soa.dto.*;
 import soa.entity.Budget;
 import soa.entity.ExpenseRecord;
+import soa.entity.UserRecord;
 import soa.repository.BudgetRepository;
 import soa.repository.ExpenseRecordRepository;
+import soa.repository.UserRecordRepository;
 
 import java.time.LocalDate;
 import java.time.Month;
@@ -19,11 +21,14 @@ public class BudgetAnalysisService {
 
     private final BudgetRepository budgetRepository;
     private final ExpenseRecordRepository expenseRecordRepository;
+    private final UserRecordRepository userRecordRepository;
 
     public BudgetAnalysisService(BudgetRepository budgetRepository,
-                                 ExpenseRecordRepository expenseRecordRepository) {
+                                 ExpenseRecordRepository expenseRecordRepository,
+                                 UserRecordRepository userRecordRepository) {
         this.budgetRepository = budgetRepository;
         this.expenseRecordRepository = expenseRecordRepository;
+        this.userRecordRepository = userRecordRepository;
     }
 
     // ================= BUDGET CRUD =================
@@ -315,6 +320,189 @@ public class BudgetAnalysisService {
         years.addAll(budgetRepository.findDistinctBudgetYears());
         years.addAll(expenseRecordRepository.findDistinctExpenseYears());
         return new ArrayList<>(years);
+    }
+
+    public EmployeeSpendingAnalysisResponse getEmployeeSpendingAnalysis(Integer year) {
+        List<ExpenseRecord> expenses;
+        double companyAnnualBudget = 0.0;
+
+        if (year != null) {
+            validateYear(year);
+            expenses = findExpensesForYear(year);
+            List<Budget> yearBudgets = budgetRepository.findByYearOrderByMonthAscCategoryAsc(year);
+            companyAnnualBudget = round2(resolveAnnualBudget(yearBudgets).amount());
+        } else {
+            expenses = expenseRecordRepository.findAll();
+        }
+
+        List<UserRecord> users = userRecordRepository.findAll();
+        Map<String, UserRecord> usersByEmail = new LinkedHashMap<>();
+        for (UserRecord u : users) {
+            if (u.getEmail() != null && !u.getEmail().isBlank()) {
+                usersByEmail.putIfAbsent(u.getEmail().trim().toLowerCase(Locale.ROOT), u);
+            }
+        }
+
+        Map<String, List<ExpenseRecord>> expensesByEmail = new LinkedHashMap<>();
+        List<ExpenseRecord> unassignedExpenses = new ArrayList<>();
+        double companyTotalSpent = 0.0;
+
+        for (ExpenseRecord exp : expenses) {
+            companyTotalSpent += safeAmount(exp);
+            String email = exp.getEmployeeEmail();
+            if (email == null || email.isBlank()) {
+                unassignedExpenses.add(exp);
+            } else {
+                String key = email.trim().toLowerCase(Locale.ROOT);
+                expensesByEmail.computeIfAbsent(key, k -> new ArrayList<>()).add(exp);
+            }
+        }
+        companyTotalSpent = round2(companyTotalSpent);
+
+        Set<String> allEmployeeKeys = new LinkedHashSet<>();
+        allEmployeeKeys.addAll(usersByEmail.keySet());
+        allEmployeeKeys.addAll(expensesByEmail.keySet());
+
+        List<EmployeeSpendingSummary> summaries = new ArrayList<>();
+        int activeEmployeeCount = 0;
+
+        for (String key : allEmployeeKeys) {
+            UserRecord user = usersByEmail.get(key);
+            List<ExpenseRecord> empExpenses = expensesByEmail.getOrDefault(key, List.of());
+
+            double empSpent = round2(empExpenses.stream().mapToDouble(this::safeAmount).sum());
+            long empCount = empExpenses.size();
+            if (empCount > 0) {
+                activeEmployeeCount++;
+            }
+
+            List<EmployeeCategorySpend> catBreakdown = buildEmployeeCategoryBreakdown(empExpenses, empSpent);
+            List<EmployeeMonthlySpend> monthlyBreakdown = buildEmployeeMonthlyBreakdown(empExpenses);
+            List<EmployeeExpenseItem> expenseItems = toEmployeeExpenseItems(empExpenses);
+            String topCat = catBreakdown.isEmpty() ? null : catBreakdown.get(0).category();
+            double topCatSpend = catBreakdown.isEmpty() ? 0.0 : catBreakdown.get(0).totalSpent();
+
+            String displayEmail = user != null && user.getEmail() != null
+                    ? user.getEmail()
+                    : empExpenses.get(0).getEmployeeEmail().trim();
+            String displayName = (user != null && user.getUsername() != null && !user.getUsername().isBlank())
+                    ? user.getUsername()
+                    : displayEmail.contains("@") ? displayEmail.substring(0, displayEmail.indexOf('@')) : displayEmail;
+            String role = (user != null && user.getRole() != null && !user.getRole().isBlank())
+                    ? user.getRole().toUpperCase(Locale.ROOT)
+                    : "EMPLOYEE";
+
+            double shareCompany = companyTotalSpent > 0
+                    ? round2((empSpent / companyTotalSpent) * 100.0)
+                    : 0.0;
+            double shareBudget = companyAnnualBudget > 0
+                    ? round2((empSpent / companyAnnualBudget) * 100.0)
+                    : 0.0;
+            double avgExpense = empCount > 0 ? round2(empSpent / empCount) : 0.0;
+
+            summaries.add(new EmployeeSpendingSummary(
+                    user != null ? user.getId() : null,
+                    displayName,
+                    displayEmail,
+                    role,
+                    empSpent,
+                    shareCompany,
+                    shareBudget,
+                    empCount,
+                    avgExpense,
+                    topCat,
+                    topCatSpend,
+                    catBreakdown,
+                    monthlyBreakdown,
+                    expenseItems
+            ));
+        }
+
+        summaries.sort(Comparator.comparingDouble(EmployeeSpendingSummary::totalSpent).reversed()
+                .thenComparing(EmployeeSpendingSummary::username, String.CASE_INSENSITIVE_ORDER));
+
+        double unassignedSpend = round2(unassignedExpenses.stream().mapToDouble(this::safeAmount).sum());
+
+        return new EmployeeSpendingAnalysisResponse(
+                year,
+                companyTotalSpent,
+                companyAnnualBudget,
+                activeEmployeeCount,
+                users.size(),
+                unassignedSpend,
+                unassignedExpenses.size(),
+                toEmployeeExpenseItems(unassignedExpenses),
+                summaries
+        );
+    }
+
+    private List<EmployeeMonthlySpend> buildEmployeeMonthlyBreakdown(List<ExpenseRecord> empExpenses) {
+        Map<Integer, Double> spendByMonth = new HashMap<>();
+        Map<Integer, Long> countByMonth = new HashMap<>();
+        for (ExpenseRecord exp : empExpenses) {
+            if (exp.getExpenseDate() == null) {
+                continue;
+            }
+            int m = exp.getExpenseDate().getMonthValue();
+            spendByMonth.merge(m, safeAmount(exp), Double::sum);
+            countByMonth.merge(m, 1L, Long::sum);
+        }
+
+        List<EmployeeMonthlySpend> months = new ArrayList<>(12);
+        for (int m = 1; m <= 12; m++) {
+            months.add(new EmployeeMonthlySpend(
+                    m,
+                    Month.of(m).name(),
+                    round2(spendByMonth.getOrDefault(m, 0.0)),
+                    countByMonth.getOrDefault(m, 0L)
+            ));
+        }
+        return months;
+    }
+
+    private List<EmployeeExpenseItem> toEmployeeExpenseItems(List<ExpenseRecord> records) {
+        return records.stream()
+                .sorted(Comparator.comparing(
+                        ExpenseRecord::getExpenseDate,
+                        Comparator.nullsLast(Comparator.reverseOrder())))
+                .map(e -> new EmployeeExpenseItem(
+                        e.getId(),
+                        e.getTitle(),
+                        round2(safeAmount(e)),
+                        normalizeExpenseCategory(e.getCategory()),
+                        e.getExpenseDate()
+                ))
+                .toList();
+    }
+
+    private List<EmployeeCategorySpend> buildEmployeeCategoryBreakdown(List<ExpenseRecord> empExpenses,
+                                                                       double empTotal) {
+        if (empExpenses.isEmpty()) {
+            return List.of();
+        }
+        Map<String, String> canonical = new LinkedHashMap<>();
+        Map<String, Double> spendMap = new HashMap<>();
+        Map<String, Long> countMap = new HashMap<>();
+
+        for (ExpenseRecord exp : empExpenses) {
+            String display = normalizeExpenseCategory(exp.getCategory());
+            String key = display.toLowerCase(Locale.ROOT);
+            canonical.putIfAbsent(key, display);
+            spendMap.merge(key, safeAmount(exp), Double::sum);
+            countMap.merge(key, 1L, Long::sum);
+        }
+
+        List<EmployeeCategorySpend> list = new ArrayList<>();
+        for (Map.Entry<String, String> entry : canonical.entrySet()) {
+            String key = entry.getKey();
+            double spent = round2(spendMap.getOrDefault(key, 0.0));
+            long count = countMap.getOrDefault(key, 0L);
+            double share = empTotal > 0 ? round2((spent / empTotal) * 100.0) : 0.0;
+            list.add(new EmployeeCategorySpend(entry.getValue(), spent, share, count));
+        }
+        list.sort(Comparator.comparingDouble(EmployeeCategorySpend::totalSpent).reversed()
+                .thenComparing(EmployeeCategorySpend::category));
+        return list;
     }
 
     // ================= INTERNAL HELPERS =================

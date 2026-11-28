@@ -8,8 +8,10 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import soa.dto.*;
 import soa.entity.Budget;
 import soa.entity.ExpenseRecord;
+import soa.entity.UserRecord;
 import soa.repository.BudgetRepository;
 import soa.repository.ExpenseRecordRepository;
+import soa.repository.UserRecordRepository;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -27,6 +29,9 @@ class BudgetAnalysisServiceTest {
 
     @Mock
     private ExpenseRecordRepository expenseRecordRepository;
+
+    @Mock
+    private UserRecordRepository userRecordRepository;
 
     @InjectMocks
     private BudgetAnalysisService budgetAnalysisService;
@@ -178,5 +183,49 @@ class BudgetAnalysisServiceTest {
         assertEquals("CRITICAL", alerts.get(0).severity());
         assertEquals("Marketing", alerts.get(1).category());
         assertEquals("WARNING", alerts.get(1).severity());
+    }
+
+    @Test
+    void getEmployeeSpendingAnalysisRanksEmployeesAndComputesCompanyShare() {
+        when(budgetRepository.findByYearOrderByMonthAscCategoryAsc(2026))
+                .thenReturn(List.of(new Budget(1L, 2026, 0, "ALL", 100000.0, null)));
+        when(userRecordRepository.findAll()).thenReturn(List.of(
+                new UserRecord(1L, "alice", "alice@company.com", "EMPLOYEE"),
+                new UserRecord(2L, "bob", "bob@company.com", "EMPLOYEE"),
+                new UserRecord(3L, "admin1", "admin@company.com", "ADMIN")
+        ));
+        when(expenseRecordRepository.findByExpenseDateBetween(
+                LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31)))
+                .thenReturn(List.of(
+                        new ExpenseRecord(1L, "Flights", 15000.0, "Travel", LocalDate.of(2026, 3, 1), "alice@company.com"),
+                        new ExpenseRecord(2L, "Hotels", 5000.0, "Travel", LocalDate.of(2026, 3, 2), "alice@company.com"),
+                        new ExpenseRecord(3L, "SaaS", 10000.0, "Software", LocalDate.of(2026, 4, 1), "bob@company.com"),
+                        new ExpenseRecord(4L, "Legacy", 10000.0, "Office", LocalDate.of(2026, 1, 5), null)
+                ));
+
+        EmployeeSpendingAnalysisResponse response = budgetAnalysisService.getEmployeeSpendingAnalysis(2026);
+
+        assertEquals(2026, response.year());
+        assertEquals(40000.0, response.companyTotalSpent());
+        assertEquals(100000.0, response.companyAnnualBudget());
+        assertEquals(2, response.activeEmployeeCount());
+        assertEquals(3, response.totalRegisteredUsers());
+        assertEquals(10000.0, response.unassignedSpend());
+        assertEquals(1L, response.unassignedExpenseCount());
+        assertEquals(1, response.unassignedExpenses().size());
+
+        EmployeeSpendingSummary first = response.employees().get(0);
+        assertEquals("alice", first.username());
+        assertEquals(20000.0, first.totalSpent());
+        assertEquals(50.0, first.shareOfCompanySpendPercentage());
+        assertEquals(20.0, first.shareOfAnnualBudgetPercentage());
+        assertEquals("Travel", first.topCategory());
+        assertEquals(12, first.monthlyBreakdown().size());
+        assertEquals(20000.0, first.monthlyBreakdown().get(2).totalSpent());
+        assertEquals(2, first.expenses().size());
+
+        EmployeeSpendingSummary third = response.employees().get(2);
+        assertEquals("admin1", third.username());
+        assertEquals(0.0, third.totalSpent());
     }
 }

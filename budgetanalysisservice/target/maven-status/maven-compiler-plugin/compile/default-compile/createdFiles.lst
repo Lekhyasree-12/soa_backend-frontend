@@ -1,12 +1,15 @@
 soa\dto\YearlyBudgetAnalysisResponse.class
-soa\ServletInitializer.class
-soa\dto\ApiErrorResponse.class
-soa\dto\CategoryBudgetAnalysis.class
 soa\service\BudgetAnalysisService$ResolvedBudget.class
 soa\BudgetanalysisserviceApplication.class
 soa\dto\BudgetAlertItem.class
 soa\entity\ExpenseRecord.class
 soa\repository\ExpenseRecordRepository.class
+soa\dto\EmployeeSpendingAnalysisResponse.class
+soa\controller\GlobalExceptionHandler.class
+soa\ServletInitializer.class
+soa\dto\ApiErrorResponse.class
+soa\dto\CategoryBudgetAnalysis.class
+soa\dto\EmployeeSpendingSummary.class
 soa\dto\MonthlyComparisonItem.class
 soa\dto\QuarterlyBudgetBreakdown.class
 soa\dto\YearComparisonResponse.class
@@ -16,5 +19,4 @@ soa\controller\BudgetController.class
 soa\repository\BudgetRepository.class
 soa\service\BudgetAnalysisService.class
 soa\dto\BudgetRequest.class
-soa\controller\GlobalExceptionHandler.class
 soa\dto\MonthlyBudgetBreakdown.class

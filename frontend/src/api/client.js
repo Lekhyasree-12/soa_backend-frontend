@@ -195,4 +195,6 @@ export const budgetApi = {
   },
   getAlerts: (year) => request(`/budgets/analysis/alerts/${year}`),
   getAvailableYears: () => request('/budgets/analysis/years'),
+  getEmployeeSpending: (year) =>
+    request(year ? `/budgets/analysis/employees?year=${year}` : '/budgets/analysis/employees'),
 };

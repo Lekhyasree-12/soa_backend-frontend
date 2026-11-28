@@ -19,6 +19,8 @@ public class Expense {
 
     private LocalDate expenseDate;
 
+    private String employeeEmail;
+
     public Expense() {
     }
 
@@ -28,6 +30,16 @@ public class Expense {
         this.amount = amount;
         this.category = category;
         this.expenseDate = expenseDate;
+    }
+
+    public Expense(Long id, String title, Double amount, String category,
+                   LocalDate expenseDate, String employeeEmail) {
+        this.id = id;
+        this.title = title;
+        this.amount = amount;
+        this.category = category;
+        this.expenseDate = expenseDate;
+        this.employeeEmail = employeeEmail;
     }
 
     // Getters and Setters
@@ -70,5 +82,13 @@ public class Expense {
 
     public void setExpenseDate(LocalDate expenseDate) {
         this.expenseDate = expenseDate;
+    }
+
+    public String getEmployeeEmail() {
+        return employeeEmail;
+    }
+
+    public void setEmployeeEmail(String employeeEmail) {
+        this.employeeEmail = employeeEmail;
     }
 }
