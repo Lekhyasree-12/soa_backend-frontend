@@ -32,11 +32,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         String authHeader = request.getHeader("Authorization");
 
-        try {
-
-            if (authHeader != null && authHeader.startsWith("Bearer ")) {
-
-                String token = authHeader.substring(7);
+        if (authHeader != null && authHeader.startsWith("Bearer ")) {
+            try {
+                String token = authHeader.substring(7).trim();
 
                 jwtUtil.validateToken(token);
 
@@ -50,35 +48,37 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                                 List.of(new SimpleGrantedAuthority("ROLE_" + role)));
 
                 SecurityContextHolder.getContext().setAuthentication(authentication);
+
+            } catch (ExpiredJwtException e) {
+
+                response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+
+                response.getWriter().write(
+                        "{"
+                        + "\"status\":401,"
+                        + "\"message\":\"Session Expired. Please login again.\","
+                        + "\"timestamp\":\"" + LocalDateTime.now() + "\""
+                        + "}"
+                );
+                return;
+
+            } catch (Exception e) {
+
+                response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+
+                response.getWriter().write(
+                        "{"
+                        + "\"status\":401,"
+                        + "\"message\":\"Invalid Token. Please login again.\","
+                        + "\"timestamp\":\"" + LocalDateTime.now() + "\""
+                        + "}"
+                );
+                return;
             }
-
-            filterChain.doFilter(request, response);
-
-        } catch (ExpiredJwtException e) {
-
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-
-            response.getWriter().write(
-                    "{"
-                    + "\"status\":401,"
-                    + "\"message\":\"Session Expired. Please login again.\","
-                    + "\"timestamp\":\"" + LocalDateTime.now() + "\""
-                    + "}"
-            );
-
-        } catch (Exception e) {
-
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-
-            response.getWriter().write(
-                    "{"
-                    + "\"status\":401,"
-                    + "\"message\":\"Invalid Token. Please login again.\","
-                    + "\"timestamp\":\"" + LocalDateTime.now() + "\""
-                    + "}"
-            );
         }
+
+        filterChain.doFilter(request, response);
     }
 }

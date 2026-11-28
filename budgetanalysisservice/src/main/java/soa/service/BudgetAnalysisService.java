@@ -1,0 +1,633 @@
+package soa.service;
+
+import org.springframework.stereotype.Service;
+import soa.dto.*;
+import soa.entity.Budget;
+import soa.entity.ExpenseRecord;
+import soa.repository.BudgetRepository;
+import soa.repository.ExpenseRecordRepository;
+
+import java.time.LocalDate;
+import java.time.Month;
+import java.time.Year;
+import java.util.*;
+
+@Service
+public class BudgetAnalysisService {
+
+    private static final double NEAR_LIMIT_THRESHOLD_PERCENT = 80.0;
+
+    private final BudgetRepository budgetRepository;
+    private final ExpenseRecordRepository expenseRecordRepository;
+
+    public BudgetAnalysisService(BudgetRepository budgetRepository,
+                                 ExpenseRecordRepository expenseRecordRepository) {
+        this.budgetRepository = budgetRepository;
+        this.expenseRecordRepository = expenseRecordRepository;
+    }
+
+    // ================= BUDGET CRUD =================
+
+    public Budget createBudget(BudgetRequest request) {
+        int month = normalizeMonth(request.getMonth());
+        String category = normalizeCategory(request.getCategory());
+
+        budgetRepository.findByYearAndMonthAndCategoryIgnoreCase(request.getYear(), month, category)
+                .ifPresent(existing -> {
+                    throw new IllegalStateException(
+                            "Budget already exists for year " + request.getYear()
+                                    + ", month " + month + ", category '" + category
+                                    + "'. Use update or set endpoint instead.");
+                });
+
+        Budget budget = new Budget();
+        budget.setYear(request.getYear());
+        budget.setMonth(month);
+        budget.setCategory(category);
+        budget.setAllocatedAmount(round2(request.getAllocatedAmount()));
+        budget.setNotes(request.getNotes());
+        return budgetRepository.save(budget);
+    }
+
+    public Budget upsertBudget(BudgetRequest request) {
+        int month = normalizeMonth(request.getMonth());
+        String category = normalizeCategory(request.getCategory());
+
+        Budget budget = budgetRepository
+                .findByYearAndMonthAndCategoryIgnoreCase(request.getYear(), month, category)
+                .orElseGet(Budget::new);
+
+        budget.setYear(request.getYear());
+        budget.setMonth(month);
+        budget.setCategory(category);
+        budget.setAllocatedAmount(round2(request.getAllocatedAmount()));
+        budget.setNotes(request.getNotes());
+        return budgetRepository.save(budget);
+    }
+
+    public List<Budget> getAllBudgets() {
+        return budgetRepository.findAll();
+    }
+
+    public List<Budget> getBudgetsByYear(int year) {
+        validateYear(year);
+        return budgetRepository.findByYearOrderByMonthAscCategoryAsc(year);
+    }
+
+    public Budget getBudgetById(Long id) {
+        return budgetRepository.findById(id)
+                .orElseThrow(() -> new NoSuchElementException("Budget not found with id: " + id));
+    }
+
+    public Budget updateBudget(Long id, BudgetRequest request) {
+        Budget existing = getBudgetById(id);
+        int month = normalizeMonth(request.getMonth());
+        String category = normalizeCategory(request.getCategory());
+
+        budgetRepository.findByYearAndMonthAndCategoryIgnoreCase(request.getYear(), month, category)
+                .ifPresent(conflict -> {
+                    if (!conflict.getId().equals(id)) {
+                        throw new IllegalStateException(
+                                "Another budget already exists for year " + request.getYear()
+                                        + ", month " + month + ", category '" + category + "'.");
+                    }
+                });
+
+        existing.setYear(request.getYear());
+        existing.setMonth(month);
+        existing.setCategory(category);
+        existing.setAllocatedAmount(round2(request.getAllocatedAmount()));
+        existing.setNotes(request.getNotes());
+        return budgetRepository.save(existing);
+    }
+
+    public void deleteBudget(Long id) {
+        Budget existing = getBudgetById(id);
+        budgetRepository.delete(existing);
+    }
+
+    // ================= BUDGET ANALYSIS =================
+
+    public YearlyBudgetAnalysisResponse getYearlyAnalysis(int year) {
+        validateYear(year);
+
+        List<Budget> yearBudgets = budgetRepository.findByYearOrderByMonthAscCategoryAsc(year);
+        List<ExpenseRecord> yearExpenses = findExpensesForYear(year);
+
+        ResolvedBudget annualResolved = resolveAnnualBudget(yearBudgets);
+        double annualBudget = round2(annualResolved.amount());
+
+        double totalSpent = round2(yearExpenses.stream()
+                .mapToDouble(this::safeAmount)
+                .sum());
+        long totalExpenseCount = yearExpenses.size();
+        double remainingBudget = round2(annualBudget - totalSpent);
+        double utilization = calculateUtilization(annualBudget, totalSpent);
+        String status = determineStatus(annualBudget, totalSpent);
+        double averageMonthlySpend = round2(totalSpent / 12.0);
+
+        List<MonthlyBudgetBreakdown> monthlyBreakdown =
+                buildMonthlyBreakdown(yearBudgets, yearExpenses, annualBudget);
+
+        MonthlyBudgetBreakdown peakMonth = monthlyBreakdown.stream()
+                .max(Comparator.comparingDouble(MonthlyBudgetBreakdown::actualSpent))
+                .orElse(null);
+
+        String highestSpendingMonth = (peakMonth != null && peakMonth.actualSpent() > 0)
+                ? peakMonth.monthName()
+                : null;
+        double highestMonthlySpend = (peakMonth != null && peakMonth.actualSpent() > 0)
+                ? peakMonth.actualSpent()
+                : 0.0;
+
+        List<QuarterlyBudgetBreakdown> quarterlyBreakdown = buildQuarterlyBreakdown(monthlyBreakdown);
+        List<CategoryBudgetAnalysis> categoryBreakdown =
+                buildYearlyCategoryBreakdown(yearBudgets, yearExpenses, totalSpent);
+
+        return new YearlyBudgetAnalysisResponse(
+                year,
+                annualBudget,
+                annualResolved.source(),
+                totalSpent,
+                remainingBudget,
+                utilization,
+                status,
+                totalExpenseCount,
+                averageMonthlySpend,
+                highestSpendingMonth,
+                highestMonthlySpend,
+                monthlyBreakdown,
+                quarterlyBreakdown,
+                categoryBreakdown
+        );
+    }
+
+    public MonthlyBudgetAnalysisResponse getMonthlyAnalysis(int year, int month) {
+        validateYear(year);
+        if (month < 1 || month > 12) {
+            throw new IllegalArgumentException("Month must be between 1 and 12");
+        }
+
+        List<Budget> yearBudgets = budgetRepository.findByYearOrderByMonthAscCategoryAsc(year);
+        ResolvedBudget annualResolved = resolveAnnualBudget(yearBudgets);
+        ResolvedBudget monthlyResolved = resolveMonthlyBudget(yearBudgets, month, annualResolved.amount());
+
+        LocalDate start = LocalDate.of(year, month, 1);
+        LocalDate end = start.withDayOfMonth(start.lengthOfMonth());
+        List<ExpenseRecord> monthExpenses = expenseRecordRepository.findByExpenseDateBetween(start, end);
+
+        double monthlyBudget = round2(monthlyResolved.amount());
+        double totalSpent = round2(monthExpenses.stream().mapToDouble(this::safeAmount).sum());
+        double remainingBudget = round2(monthlyBudget - totalSpent);
+        double utilization = calculateUtilization(monthlyBudget, totalSpent);
+        String status = determineStatus(monthlyBudget, totalSpent);
+
+        List<CategoryBudgetAnalysis> categoryBreakdown =
+                buildMonthlyCategoryBreakdown(yearBudgets, month, monthExpenses, totalSpent);
+
+        return new MonthlyBudgetAnalysisResponse(
+                year,
+                month,
+                Month.of(month).name(),
+                monthlyBudget,
+                monthlyResolved.source(),
+                totalSpent,
+                remainingBudget,
+                utilization,
+                status,
+                monthExpenses.size(),
+                categoryBreakdown
+        );
+    }
+
+    public List<CategoryBudgetAnalysis> getYearlyCategoryAnalysis(int year) {
+        validateYear(year);
+        List<Budget> yearBudgets = budgetRepository.findByYearOrderByMonthAscCategoryAsc(year);
+        List<ExpenseRecord> yearExpenses = findExpensesForYear(year);
+        double totalSpent = round2(yearExpenses.stream().mapToDouble(this::safeAmount).sum());
+        return buildYearlyCategoryBreakdown(yearBudgets, yearExpenses, totalSpent);
+    }
+
+    public YearComparisonResponse compareYears(int currentYear, Integer compareWithYear) {
+        validateYear(currentYear);
+        int previousYear = (compareWithYear != null) ? compareWithYear : currentYear - 1;
+        validateYear(previousYear);
+
+        YearlyBudgetAnalysisResponse current = getYearlyAnalysis(currentYear);
+        YearlyBudgetAnalysisResponse previous = getYearlyAnalysis(previousYear);
+
+        double spendDiff = round2(current.totalSpent() - previous.totalSpent());
+        double spendChangePct = calculateChangePercentage(previous.totalSpent(), current.totalSpent());
+        double budgetDiff = round2(current.annualBudget() - previous.annualBudget());
+        double budgetChangePct = calculateChangePercentage(previous.annualBudget(), current.annualBudget());
+
+        List<MonthlyComparisonItem> monthlyComparison = new ArrayList<>(12);
+        for (int i = 0; i < 12; i++) {
+            MonthlyBudgetBreakdown currM = current.monthlyBreakdown().get(i);
+            MonthlyBudgetBreakdown prevM = previous.monthlyBreakdown().get(i);
+            monthlyComparison.add(new MonthlyComparisonItem(
+                    currM.month(),
+                    currM.monthName(),
+                    currM.actualSpent(),
+                    prevM.actualSpent(),
+                    round2(currM.actualSpent() - prevM.actualSpent())
+            ));
+        }
+
+        return new YearComparisonResponse(
+                currentYear,
+                previousYear,
+                current.annualBudget(),
+                previous.annualBudget(),
+                current.totalSpent(),
+                previous.totalSpent(),
+                spendDiff,
+                spendChangePct,
+                budgetDiff,
+                budgetChangePct,
+                monthlyComparison
+        );
+    }
+
+    public List<BudgetAlertItem> getBudgetAlerts(int year) {
+        validateYear(year);
+        YearlyBudgetAnalysisResponse yearly = getYearlyAnalysis(year);
+        List<BudgetAlertItem> alerts = new ArrayList<>();
+
+        if (yearly.annualBudget() > 0 && yearly.utilizationPercentage() >= NEAR_LIMIT_THRESHOLD_PERCENT) {
+            alerts.add(createAlert(
+                    year,
+                    null,
+                    Budget.ALL_CATEGORIES,
+                    yearly.annualBudget(),
+                    yearly.totalSpent(),
+                    yearly.utilizationPercentage(),
+                    "Annual overall budget"
+            ));
+        }
+
+        for (CategoryBudgetAnalysis cat : yearly.categoryBreakdown()) {
+            if (cat.allocatedBudget() > 0 && cat.utilizationPercentage() >= NEAR_LIMIT_THRESHOLD_PERCENT) {
+                alerts.add(createAlert(
+                        year,
+                        null,
+                        cat.category(),
+                        cat.allocatedBudget(),
+                        cat.actualSpent(),
+                        cat.utilizationPercentage(),
+                        "Category '" + cat.category() + "' annual budget"
+                ));
+            }
+        }
+
+        List<Budget> explicitMonthlyOverall = budgetRepository.findByYearOrderByMonthAscCategoryAsc(year).stream()
+                .filter(b -> b.getMonth() != null && b.getMonth() > 0 && isAllCategory(b.getCategory()))
+                .toList();
+
+        Map<Integer, MonthlyBudgetBreakdown> monthlyMap = new HashMap<>();
+        for (MonthlyBudgetBreakdown mb : yearly.monthlyBreakdown()) {
+            monthlyMap.put(mb.month(), mb);
+        }
+
+        for (Budget b : explicitMonthlyOverall) {
+            MonthlyBudgetBreakdown mb = monthlyMap.get(b.getMonth());
+            if (mb != null && mb.allocatedBudget() > 0
+                    && mb.utilizationPercentage() >= NEAR_LIMIT_THRESHOLD_PERCENT) {
+                alerts.add(createAlert(
+                        year,
+                        mb.month(),
+                        Budget.ALL_CATEGORIES,
+                        mb.allocatedBudget(),
+                        mb.actualSpent(),
+                        mb.utilizationPercentage(),
+                        mb.monthName() + " monthly budget"
+                ));
+            }
+        }
+
+        alerts.sort(Comparator.comparingDouble(BudgetAlertItem::utilizationPercentage).reversed());
+        return alerts;
+    }
+
+    public List<Integer> getAvailableYears() {
+        Set<Integer> years = new TreeSet<>(Comparator.reverseOrder());
+        years.add(Year.now().getValue());
+        years.addAll(budgetRepository.findDistinctBudgetYears());
+        years.addAll(expenseRecordRepository.findDistinctExpenseYears());
+        return new ArrayList<>(years);
+    }
+
+    // ================= INTERNAL HELPERS =================
+
+    private List<ExpenseRecord> findExpensesForYear(int year) {
+        return expenseRecordRepository.findByExpenseDateBetween(
+                LocalDate.of(year, 1, 1),
+                LocalDate.of(year, 12, 31)
+        );
+    }
+
+    private ResolvedBudget resolveAnnualBudget(List<Budget> yearBudgets) {
+        Optional<Budget> overallAnnual = yearBudgets.stream()
+                .filter(b -> b.getMonth() == Budget.ANNUAL_MONTH && isAllCategory(b.getCategory()))
+                .findFirst();
+        if (overallAnnual.isPresent()) {
+            return new ResolvedBudget(overallAnnual.get().getAllocatedAmount(), "ANNUAL_OVERALL");
+        }
+
+        double monthlyOverallSum = yearBudgets.stream()
+                .filter(b -> b.getMonth() >= 1 && b.getMonth() <= 12 && isAllCategory(b.getCategory()))
+                .mapToDouble(Budget::getAllocatedAmount)
+                .sum();
+        if (monthlyOverallSum > 0) {
+            return new ResolvedBudget(monthlyOverallSum, "MONTHLY_SUM");
+        }
+
+        double categorySum = sumCategoryBudgetsForYear(yearBudgets).values().stream()
+                .mapToDouble(Double::doubleValue)
+                .sum();
+        if (categorySum > 0) {
+            return new ResolvedBudget(categorySum, "CATEGORY_SUM");
+        }
+
+        return new ResolvedBudget(0.0, "NOT_SET");
+    }
+
+    private ResolvedBudget resolveMonthlyBudget(List<Budget> yearBudgets, int month, double annualBudget) {
+        Optional<Budget> explicitMonthly = yearBudgets.stream()
+                .filter(b -> b.getMonth() == month && isAllCategory(b.getCategory()))
+                .findFirst();
+        if (explicitMonthly.isPresent()) {
+            return new ResolvedBudget(explicitMonthly.get().getAllocatedAmount(), "MONTHLY_OVERALL");
+        }
+
+        double monthlyCategorySum = yearBudgets.stream()
+                .filter(b -> b.getMonth() == month && !isAllCategory(b.getCategory()))
+                .mapToDouble(Budget::getAllocatedAmount)
+                .sum();
+        if (monthlyCategorySum > 0) {
+            return new ResolvedBudget(monthlyCategorySum, "MONTHLY_CATEGORY_SUM");
+        }
+
+        if (annualBudget > 0) {
+            return new ResolvedBudget(round2(annualBudget / 12.0), "PRORATED_ANNUAL");
+        }
+
+        return new ResolvedBudget(0.0, "NOT_SET");
+    }
+
+    private List<MonthlyBudgetBreakdown> buildMonthlyBreakdown(List<Budget> yearBudgets,
+                                                               List<ExpenseRecord> yearExpenses,
+                                                               double annualBudget) {
+        Map<Integer, Double> spendByMonth = new HashMap<>();
+        Map<Integer, Long> countByMonth = new HashMap<>();
+
+        for (ExpenseRecord expense : yearExpenses) {
+            if (expense.getExpenseDate() == null) {
+                continue;
+            }
+            int m = expense.getExpenseDate().getMonthValue();
+            spendByMonth.merge(m, safeAmount(expense), Double::sum);
+            countByMonth.merge(m, 1L, Long::sum);
+        }
+
+        List<MonthlyBudgetBreakdown> result = new ArrayList<>(12);
+        double cumulative = 0.0;
+
+        for (int m = 1; m <= 12; m++) {
+            double allocated = round2(resolveMonthlyBudget(yearBudgets, m, annualBudget).amount());
+            double actual = round2(spendByMonth.getOrDefault(m, 0.0));
+            cumulative = round2(cumulative + actual);
+            double remaining = round2(allocated - actual);
+            double utilization = calculateUtilization(allocated, actual);
+            long count = countByMonth.getOrDefault(m, 0L);
+
+            result.add(new MonthlyBudgetBreakdown(
+                    m,
+                    Month.of(m).name(),
+                    allocated,
+                    actual,
+                    cumulative,
+                    remaining,
+                    utilization,
+                    count,
+                    determineStatus(allocated, actual)
+            ));
+        }
+
+        return result;
+    }
+
+    private List<QuarterlyBudgetBreakdown> buildQuarterlyBreakdown(List<MonthlyBudgetBreakdown> monthly) {
+        List<QuarterlyBudgetBreakdown> quarters = new ArrayList<>(4);
+        for (int q = 0; q < 4; q++) {
+            int startIdx = q * 3;
+            List<MonthlyBudgetBreakdown> slice = monthly.subList(startIdx, startIdx + 3);
+            double allocated = round2(slice.stream().mapToDouble(MonthlyBudgetBreakdown::allocatedBudget).sum());
+            double actual = round2(slice.stream().mapToDouble(MonthlyBudgetBreakdown::actualSpent).sum());
+            long count = slice.stream().mapToLong(MonthlyBudgetBreakdown::expenseCount).sum();
+
+            quarters.add(new QuarterlyBudgetBreakdown(
+                    "Q" + (q + 1),
+                    allocated,
+                    actual,
+                    round2(allocated - actual),
+                    calculateUtilization(allocated, actual),
+                    count,
+                    determineStatus(allocated, actual)
+            ));
+        }
+        return quarters;
+    }
+
+    private List<CategoryBudgetAnalysis> buildYearlyCategoryBreakdown(List<Budget> yearBudgets,
+                                                                      List<ExpenseRecord> yearExpenses,
+                                                                      double totalSpent) {
+        Map<String, Double> budgetsByCategory = sumCategoryBudgetsForYear(yearBudgets);
+        return aggregateCategories(budgetsByCategory, yearExpenses, totalSpent);
+    }
+
+    private List<CategoryBudgetAnalysis> buildMonthlyCategoryBreakdown(List<Budget> yearBudgets,
+                                                                       int month,
+                                                                       List<ExpenseRecord> monthExpenses,
+                                                                       double totalSpent) {
+        Map<String, Double> yearlyCategoryBudgets = sumCategoryBudgetsForYear(yearBudgets);
+        Map<String, Double> monthlyCategoryBudgets = new LinkedHashMap<>();
+
+        for (Budget b : yearBudgets) {
+            if (b.getMonth() == month && !isAllCategory(b.getCategory())) {
+                monthlyCategoryBudgets.put(b.getCategory().trim(), round2(b.getAllocatedAmount()));
+            }
+        }
+
+        for (Map.Entry<String, Double> entry : yearlyCategoryBudgets.entrySet()) {
+            boolean hasExplicitMonth = monthlyCategoryBudgets.keySet().stream()
+                    .anyMatch(k -> k.equalsIgnoreCase(entry.getKey()));
+            if (!hasExplicitMonth && entry.getValue() > 0) {
+                monthlyCategoryBudgets.put(entry.getKey(), round2(entry.getValue() / 12.0));
+            }
+        }
+
+        return aggregateCategories(monthlyCategoryBudgets, monthExpenses, totalSpent);
+    }
+
+    private List<CategoryBudgetAnalysis> aggregateCategories(Map<String, Double> budgetsByCategory,
+                                                             List<ExpenseRecord> expenses,
+                                                             double totalSpent) {
+        Map<String, String> canonicalNames = new LinkedHashMap<>();
+        Map<String, Double> budgetMap = new HashMap<>();
+        Map<String, Double> spendMap = new HashMap<>();
+        Map<String, Long> countMap = new HashMap<>();
+
+        for (Map.Entry<String, Double> entry : budgetsByCategory.entrySet()) {
+            String key = entry.getKey().toLowerCase(Locale.ROOT);
+            canonicalNames.putIfAbsent(key, entry.getKey());
+            budgetMap.put(key, entry.getValue());
+        }
+
+        for (ExpenseRecord expense : expenses) {
+            String displayCategory = normalizeExpenseCategory(expense.getCategory());
+            String key = displayCategory.toLowerCase(Locale.ROOT);
+            canonicalNames.putIfAbsent(key, displayCategory);
+            spendMap.merge(key, safeAmount(expense), Double::sum);
+            countMap.merge(key, 1L, Long::sum);
+        }
+
+        List<CategoryBudgetAnalysis> list = new ArrayList<>();
+        for (Map.Entry<String, String> entry : canonicalNames.entrySet()) {
+            String key = entry.getKey();
+            double allocated = round2(budgetMap.getOrDefault(key, 0.0));
+            double actual = round2(spendMap.getOrDefault(key, 0.0));
+            long count = countMap.getOrDefault(key, 0L);
+            double share = totalSpent > 0 ? round2((actual / totalSpent) * 100.0) : 0.0;
+
+            list.add(new CategoryBudgetAnalysis(
+                    entry.getValue(),
+                    allocated,
+                    actual,
+                    round2(allocated - actual),
+                    calculateUtilization(allocated, actual),
+                    share,
+                    count,
+                    determineStatus(allocated, actual)
+            ));
+        }
+
+        list.sort(Comparator.comparingDouble(CategoryBudgetAnalysis::actualSpent).reversed()
+                .thenComparing(Comparator.comparingDouble(CategoryBudgetAnalysis::allocatedBudget).reversed())
+                .thenComparing(CategoryBudgetAnalysis::category));
+        return list;
+    }
+
+    private Map<String, Double> sumCategoryBudgetsForYear(List<Budget> yearBudgets) {
+        Map<String, Double> annualExplicit = new LinkedHashMap<>();
+        Map<String, Double> monthlySum = new LinkedHashMap<>();
+        Map<String, String> canonical = new HashMap<>();
+
+        for (Budget b : yearBudgets) {
+            if (isAllCategory(b.getCategory())) {
+                continue;
+            }
+            String trimmed = b.getCategory().trim();
+            String key = trimmed.toLowerCase(Locale.ROOT);
+            canonical.putIfAbsent(key, trimmed);
+
+            if (b.getMonth() == Budget.ANNUAL_MONTH) {
+                annualExplicit.put(key, b.getAllocatedAmount());
+            } else if (b.getMonth() >= 1 && b.getMonth() <= 12) {
+                monthlySum.merge(key, b.getAllocatedAmount(), Double::sum);
+            }
+        }
+
+        Map<String, Double> result = new LinkedHashMap<>();
+        for (Map.Entry<String, String> entry : canonical.entrySet()) {
+            String key = entry.getKey();
+            double amount = annualExplicit.containsKey(key)
+                    ? annualExplicit.get(key)
+                    : monthlySum.getOrDefault(key, 0.0);
+            result.put(entry.getValue(), round2(amount));
+        }
+        return result;
+    }
+
+    private BudgetAlertItem createAlert(int year, Integer month, String category,
+                                        double allocated, double spent,
+                                        double utilization, String label) {
+        boolean over = utilization >= 100.0;
+        String severity = over ? "CRITICAL" : "WARNING";
+        String message = over
+                ? label + " exceeded by " + round2(spent - allocated) + " (" + utilization + "% used)"
+                : label + " reached " + utilization + "% utilization";
+        return new BudgetAlertItem(year, month, category, allocated, spent, utilization, severity, message);
+    }
+
+    private void validateYear(int year) {
+        if (year < 2000 || year > 2100) {
+            throw new IllegalArgumentException("Year must be between 2000 and 2100");
+        }
+    }
+
+    private int normalizeMonth(Integer month) {
+        if (month == null) {
+            return Budget.ANNUAL_MONTH;
+        }
+        if (month < 0 || month > 12) {
+            throw new IllegalArgumentException("Month must be 0 (annual) or between 1 and 12");
+        }
+        return month;
+    }
+
+    private String normalizeCategory(String category) {
+        if (category == null || category.isBlank()) {
+            return Budget.ALL_CATEGORIES;
+        }
+        String trimmed = category.trim();
+        return Budget.ALL_CATEGORIES.equalsIgnoreCase(trimmed) ? Budget.ALL_CATEGORIES : trimmed;
+    }
+
+    private String normalizeExpenseCategory(String category) {
+        return (category == null || category.isBlank()) ? "Uncategorized" : category.trim();
+    }
+
+    private boolean isAllCategory(String category) {
+        return category == null || category.isBlank()
+                || Budget.ALL_CATEGORIES.equalsIgnoreCase(category.trim());
+    }
+
+    private double safeAmount(ExpenseRecord expense) {
+        return expense.getAmount() != null ? expense.getAmount() : 0.0;
+    }
+
+    private double calculateUtilization(double allocated, double spent) {
+        if (allocated <= 0) {
+            return 0.0;
+        }
+        return round2((spent / allocated) * 100.0);
+    }
+
+    private double calculateChangePercentage(double previous, double current) {
+        if (previous <= 0) {
+            return 0.0;
+        }
+        return round2(((current - previous) / previous) * 100.0);
+    }
+
+    private String determineStatus(double allocated, double spent) {
+        if (allocated <= 0) {
+            return "NOT_SET";
+        }
+        if (spent > allocated) {
+            return "OVER_BUDGET";
+        }
+        if (calculateUtilization(allocated, spent) >= NEAR_LIMIT_THRESHOLD_PERCENT) {
+            return "NEAR_LIMIT";
+        }
+        return "UNDER_BUDGET";
+    }
+
+    private double round2(double value) {
+        return Math.round(value * 100.0) / 100.0;
+    }
+
+    private record ResolvedBudget(double amount, String source) {
+    }
+}
