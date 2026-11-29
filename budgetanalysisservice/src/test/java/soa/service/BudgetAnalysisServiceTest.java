@@ -228,4 +228,56 @@ class BudgetAnalysisServiceTest {
         assertEquals("admin1", third.username());
         assertEquals(0.0, third.totalSpent());
     }
+
+    @Test
+    void getPredictiveAnalysisProjectsIncreasingLinearTrendAndExhaustion() {
+        when(budgetRepository.findByYearOrderByMonthAscCategoryAsc(2025))
+                .thenReturn(List.of(
+                        new Budget(1L, 2025, 0, "ALL", 120000.0, null),
+                        new Budget(2L, 2025, 0, "Travel", 50000.0, null)
+                ));
+        when(expenseRecordRepository.findByExpenseDateBetween(
+                LocalDate.of(2025, 1, 1), LocalDate.of(2025, 12, 31)))
+                .thenReturn(List.of(
+                        new ExpenseRecord(1L, "M1", 5000.0, "Travel", LocalDate.of(2025, 1, 10)),
+                        new ExpenseRecord(2L, "M2", 10000.0, "Travel", LocalDate.of(2025, 2, 10)),
+                        new ExpenseRecord(3L, "M3", 15000.0, "Travel", LocalDate.of(2025, 3, 10))
+                ));
+
+        PredictiveAnalysisResponse prediction = budgetAnalysisService.getPredictiveAnalysis(2025);
+
+        assertEquals(2025, prediction.year());
+        assertEquals(12, prediction.observedMonthsCount());
+        assertEquals(12, prediction.monthlyForecast().size());
+        assertFalse(prediction.insights().isEmpty());
+    }
+
+    @Test
+    void getPredictiveAnalysisForecastsFutureMonthsUsingLinearRegression() {
+        int currentYear = java.time.Year.now().getValue() + 1;
+        when(budgetRepository.findByYearOrderByMonthAscCategoryAsc(currentYear))
+                .thenReturn(List.of(new Budget(1L, currentYear, 0, "ALL", 100000.0, null)));
+        when(expenseRecordRepository.findByExpenseDateBetween(
+                LocalDate.of(currentYear, 1, 1), LocalDate.of(currentYear, 12, 31)))
+                .thenReturn(List.of(
+                        new ExpenseRecord(1L, "Jan", 10000.0, "Infra", LocalDate.of(currentYear, 1, 15)),
+                        new ExpenseRecord(2L, "Feb", 12000.0, "Infra", LocalDate.of(currentYear, 2, 15)),
+                        new ExpenseRecord(3L, "Mar", 14000.0, "Infra", LocalDate.of(currentYear, 3, 15))
+                ));
+
+        PredictiveAnalysisResponse prediction = budgetAnalysisService.getPredictiveAnalysis(currentYear);
+
+        assertEquals(3, prediction.observedMonthsCount());
+        assertEquals(2000.0, prediction.monthlyTrendSlope());
+        assertEquals("INCREASING", prediction.trendDirection());
+        assertEquals("APRIL", prediction.nextMonthName());
+        assertEquals(16000.0, prediction.nextMonthPredictedSpend());
+        assertEquals(12000.0, prediction.movingAverageMonthlySpend());
+        assertEquals("HIGH_RISK", prediction.riskLevel());
+        assertEquals("MEDIUM", prediction.confidence());
+        assertNotNull(prediction.estimatedExhaustionMonth());
+        assertTrue(prediction.monthlyForecast().get(3).forecasted());
+        assertNull(prediction.monthlyForecast().get(3).actualSpent());
+        assertEquals(16000.0, prediction.monthlyForecast().get(3).predictedSpent());
+    }
 }

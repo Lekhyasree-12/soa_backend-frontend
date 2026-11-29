@@ -436,6 +436,327 @@ public class BudgetAnalysisService {
         );
     }
 
+    public PredictiveAnalysisResponse getPredictiveAnalysis(int year) {
+        validateYear(year);
+
+        List<Budget> yearBudgets = budgetRepository.findByYearOrderByMonthAscCategoryAsc(year);
+        List<ExpenseRecord> yearExpenses = findExpensesForYear(year);
+        double annualBudget = round2(resolveAnnualBudget(yearBudgets).amount());
+
+        Map<Integer, Double> spendByMonth = new HashMap<>();
+        int lastActiveMonth = 0;
+        for (ExpenseRecord exp : yearExpenses) {
+            if (exp.getExpenseDate() == null) {
+                continue;
+            }
+            int m = exp.getExpenseDate().getMonthValue();
+            spendByMonth.merge(m, safeAmount(exp), Double::sum);
+            if (m > lastActiveMonth) {
+                lastActiveMonth = m;
+            }
+        }
+
+        int currentYear = Year.now().getValue();
+        int currentMonth = LocalDate.now().getMonthValue();
+        int observedCutoff;
+        if (lastActiveMonth == 0) {
+            observedCutoff = 0;
+        } else if (year < currentYear) {
+            observedCutoff = 12;
+        } else if (year > currentYear) {
+            observedCutoff = lastActiveMonth;
+        } else {
+            observedCutoff = Math.max(lastActiveMonth, currentMonth);
+        }
+
+        List<Double> observedValues = new ArrayList<>();
+        for (int m = 1; m <= observedCutoff; m++) {
+            observedValues.add(round2(spendByMonth.getOrDefault(m, 0.0)));
+        }
+
+        LinearTrend trend = fitLinearTrend(observedValues);
+        double movingAvg = calculateMovingAverage(observedValues, 3);
+        double actualToDate = round2(observedValues.stream().mapToDouble(Double::doubleValue).sum());
+
+        List<PredictiveMonthlyPoint> monthlyForecast = new ArrayList<>(12);
+        double cumulative = 0.0;
+        double projectedRemaining = 0.0;
+        String exhaustionMonth = null;
+
+        for (int m = 1; m <= 12; m++) {
+            boolean forecasted = m > observedCutoff;
+            Double actual = forecasted ? null : round2(spendByMonth.getOrDefault(m, 0.0));
+            double predicted = observedCutoff == 0 ? 0.0 : trend.predict(m);
+
+            double monthContribution = forecasted ? predicted : actual;
+            if (forecasted) {
+                projectedRemaining += predicted;
+            }
+            cumulative = round2(cumulative + monthContribution);
+
+            if (annualBudget > 0 && exhaustionMonth == null && cumulative >= annualBudget) {
+                exhaustionMonth = Month.of(m).name();
+            }
+
+            monthlyForecast.add(new PredictiveMonthlyPoint(
+                    m,
+                    Month.of(m).name(),
+                    actual,
+                    predicted,
+                    cumulative,
+                    forecasted
+            ));
+        }
+
+        projectedRemaining = round2(projectedRemaining);
+        double projectedYearEnd = round2(actualToDate + projectedRemaining);
+        double projectedVariance = round2(annualBudget - projectedYearEnd);
+        double projectedUtilization = calculateUtilization(annualBudget, projectedYearEnd);
+
+        String nextMonthName = observedCutoff < 12
+                ? Month.of(observedCutoff + 1).name()
+                : Month.DECEMBER.name();
+        double nextMonthPredicted = observedCutoff == 0
+                ? 0.0
+                : (observedCutoff < 12 ? trend.predict(observedCutoff + 1) : trend.predict(12));
+
+        String trendDirection = classifyTrendDirection(trend.slope(), trend.meanY(), observedCutoff);
+        String riskLevel = classifyRisk(annualBudget, projectedYearEnd, projectedUtilization);
+        String confidence = classifyConfidence(observedCutoff, yearExpenses.size());
+
+        List<CategoryPrediction> categoryPredictions = buildCategoryPredictions(
+                yearBudgets, yearExpenses, observedCutoff);
+
+        List<String> insights = buildPredictionInsights(
+                year, annualBudget, actualToDate, projectedYearEnd, projectedVariance,
+                trend.slope(), trendDirection, exhaustionMonth, observedCutoff, categoryPredictions);
+
+        return new PredictiveAnalysisResponse(
+                year,
+                "Simple Linear Regression (OLS) + 3-Month Moving Average",
+                observedCutoff,
+                annualBudget,
+                actualToDate,
+                projectedRemaining,
+                projectedYearEnd,
+                projectedVariance,
+                projectedUtilization,
+                round2(trend.slope()),
+                movingAvg,
+                nextMonthName,
+                nextMonthPredicted,
+                exhaustionMonth,
+                trendDirection,
+                riskLevel,
+                confidence,
+                insights,
+                monthlyForecast,
+                categoryPredictions
+        );
+    }
+
+    private LinearTrend fitLinearTrend(List<Double> observedValues) {
+        int n = observedValues.size();
+        if (n == 0) {
+            return new LinearTrend(0.0, 0.0, 0.0);
+        }
+        double sumY = 0.0;
+        for (double v : observedValues) {
+            sumY += v;
+        }
+        double meanY = sumY / n;
+        if (n == 1) {
+            return new LinearTrend(meanY, 0.0, meanY);
+        }
+
+        double meanX = (n + 1) / 2.0;
+        double numerator = 0.0;
+        double denominator = 0.0;
+        for (int i = 0; i < n; i++) {
+            double x = i + 1;
+            double dx = x - meanX;
+            double dy = observedValues.get(i) - meanY;
+            numerator += dx * dy;
+            denominator += dx * dx;
+        }
+        double slope = denominator > 0 ? numerator / denominator : 0.0;
+        double intercept = meanY - slope * meanX;
+        return new LinearTrend(intercept, slope, meanY);
+    }
+
+    private double calculateMovingAverage(List<Double> values, int window) {
+        if (values.isEmpty()) {
+            return 0.0;
+        }
+        int start = Math.max(0, values.size() - window);
+        double sum = 0.0;
+        for (int i = start; i < values.size(); i++) {
+            sum += values.get(i);
+        }
+        return round2(sum / (values.size() - start));
+    }
+
+    private List<CategoryPrediction> buildCategoryPredictions(List<Budget> yearBudgets,
+                                                               List<ExpenseRecord> yearExpenses,
+                                                               int observedCutoff) {
+        Map<String, Double> budgetsByCategory = sumCategoryBudgetsForYear(yearBudgets);
+        Map<String, String> canonicalNames = new LinkedHashMap<>();
+        Map<String, Double> budgetMap = new HashMap<>();
+        Map<String, Map<Integer, Double>> categoryMonthlySpend = new HashMap<>();
+
+        for (Map.Entry<String, Double> entry : budgetsByCategory.entrySet()) {
+            String key = entry.getKey().toLowerCase(Locale.ROOT);
+            canonicalNames.putIfAbsent(key, entry.getKey());
+            budgetMap.put(key, entry.getValue());
+        }
+
+        for (ExpenseRecord exp : yearExpenses) {
+            String display = normalizeExpenseCategory(exp.getCategory());
+            String key = display.toLowerCase(Locale.ROOT);
+            canonicalNames.putIfAbsent(key, display);
+            if (exp.getExpenseDate() != null) {
+                int m = exp.getExpenseDate().getMonthValue();
+                categoryMonthlySpend
+                        .computeIfAbsent(key, k -> new HashMap<>())
+                        .merge(m, safeAmount(exp), Double::sum);
+            }
+        }
+
+        List<CategoryPrediction> list = new ArrayList<>();
+        for (Map.Entry<String, String> entry : canonicalNames.entrySet()) {
+            String key = entry.getKey();
+            double allocated = round2(budgetMap.getOrDefault(key, 0.0));
+            Map<Integer, Double> monthlyMap = categoryMonthlySpend.getOrDefault(key, Map.of());
+
+            List<Double> observed = new ArrayList<>();
+            for (int m = 1; m <= observedCutoff; m++) {
+                observed.add(round2(monthlyMap.getOrDefault(m, 0.0)));
+            }
+            double actualToDate = round2(observed.stream().mapToDouble(Double::doubleValue).sum());
+            LinearTrend trend = fitLinearTrend(observed);
+
+            double projectedRemaining = 0.0;
+            if (observedCutoff > 0) {
+                for (int m = observedCutoff + 1; m <= 12; m++) {
+                    projectedRemaining += trend.predict(m);
+                }
+            }
+            double projectedYearEnd = round2(actualToDate + projectedRemaining);
+            double variance = round2(allocated - projectedYearEnd);
+            double utilization = calculateUtilization(allocated, projectedYearEnd);
+            String direction = classifyTrendDirection(trend.slope(), trend.meanY(), observedCutoff);
+            String risk = classifyRisk(allocated, projectedYearEnd, utilization);
+
+            list.add(new CategoryPrediction(
+                    entry.getValue(),
+                    allocated,
+                    actualToDate,
+                    projectedYearEnd,
+                    variance,
+                    utilization,
+                    direction,
+                    risk
+            ));
+        }
+
+        list.sort(Comparator.comparingDouble(CategoryPrediction::projectedYearEndSpend).reversed()
+                .thenComparing(CategoryPrediction::category));
+        return list;
+    }
+
+    private String classifyTrendDirection(double slope, double meanY, int observedMonths) {
+        if (observedMonths < 2 || meanY <= 0) {
+            return "STABLE";
+        }
+        double threshold = Math.max(1.0, meanY * 0.05);
+        if (slope > threshold) {
+            return "INCREASING";
+        }
+        if (slope < -threshold) {
+            return "DECREASING";
+        }
+        return "STABLE";
+    }
+
+    private String classifyRisk(double budget, double projectedSpend, double projectedUtilization) {
+        if (budget <= 0) {
+            return "NOT_SET";
+        }
+        if (projectedSpend > budget) {
+            return "HIGH_RISK";
+        }
+        if (projectedUtilization >= NEAR_LIMIT_THRESHOLD_PERCENT) {
+            return "MODERATE_RISK";
+        }
+        return "ON_TRACK";
+    }
+
+    private String classifyConfidence(int observedMonths, int expenseCount) {
+        if (observedMonths >= 6 && expenseCount >= 10) {
+            return "HIGH";
+        }
+        if (observedMonths >= 3 && expenseCount >= 3) {
+            return "MEDIUM";
+        }
+        return "LOW";
+    }
+
+    private List<String> buildPredictionInsights(int year,
+                                                   double annualBudget,
+                                                   double actualToDate,
+                                                   double projectedYearEnd,
+                                                   double projectedVariance,
+                                                   double slope,
+                                                   String trendDirection,
+                                                   String exhaustionMonth,
+                                                   int observedCutoff,
+                                                   List<CategoryPrediction> categoryPredictions) {
+        List<String> insights = new ArrayList<>();
+        if (observedCutoff == 0) {
+            insights.add("No expenses recorded in " + year + " yet. Add expenses to generate a spending forecast.");
+            return insights;
+        }
+
+        if ("INCREASING".equals(trendDirection)) {
+            insights.add("Monthly spending is trending upward by ~" + round2(slope) + " per month.");
+        } else if ("DECREASING".equals(trendDirection)) {
+            insights.add("Monthly spending is trending downward by ~" + round2(Math.abs(slope)) + " per month.");
+        } else {
+            insights.add("Monthly spending pace is relatively stable across observed months.");
+        }
+
+        if (annualBudget > 0) {
+            if (projectedVariance < 0) {
+                insights.add("At current pace, FY " + year + " spending is projected to exceed the annual budget by "
+                        + round2(Math.abs(projectedVariance)) + " (reaching " + projectedYearEnd + ").");
+            } else {
+                insights.add("At current pace, FY " + year + " spending is projected to stay under budget with "
+                        + projectedVariance + " remaining.");
+            }
+            if (exhaustionMonth != null) {
+                insights.add("Estimated budget exhaustion point: " + exhaustionMonth + " " + year + ".");
+            }
+        } else {
+            insights.add("No annual budget set for " + year + "; projected year-end spend is " + projectedYearEnd
+                    + " (spent " + actualToDate + " so far).");
+        }
+
+        categoryPredictions.stream()
+                .filter(c -> "HIGH_RISK".equals(c.riskLevel()))
+                .findFirst()
+                .ifPresent(c -> insights.add("Highest overrun risk category: '" + c.category()
+                        + "' (projected " + c.projectedYearEndSpend() + " vs budget " + c.allocatedBudget() + ")."));
+
+        return insights;
+    }
+
+    private record LinearTrend(double intercept, double slope, double meanY) {
+        double predict(int month) {
+            double raw = intercept + slope * month;
+            return Math.max(0.0, Math.round(raw * 100.0) / 100.0);
+        }
+    }
+
     private List<EmployeeMonthlySpend> buildEmployeeMonthlyBreakdown(List<ExpenseRecord> empExpenses) {
         Map<Integer, Double> spendByMonth = new HashMap<>();
         Map<Integer, Long> countByMonth = new HashMap<>();

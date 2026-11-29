@@ -99,4 +99,9 @@ public class BudgetController {
             @RequestParam(required = false) Integer year) {
         return budgetAnalysisService.getEmployeeSpendingAnalysis(year);
     }
+
+    @GetMapping("/analysis/predict/{year}")
+    public PredictiveAnalysisResponse getPredictiveAnalysis(@PathVariable int year) {
+        return budgetAnalysisService.getPredictiveAnalysis(year);
+    }
 }

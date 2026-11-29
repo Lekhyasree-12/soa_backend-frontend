@@ -1,6 +1,7 @@
 package soa.service;
 
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -15,6 +16,10 @@ import soa.security.JwtUtil;
 @Service
 public class AuthService {
 
+    private static final Pattern STRONG_PASSWORD_PATTERN = Pattern.compile(
+            "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[^A-Za-z0-9\\s])\\S{8,}$"
+    );
+
     @Autowired
     private UserRepository userRepository;
 
@@ -27,6 +32,10 @@ public class AuthService {
         // Check if email already exists
         if (userRepository.findByEmail(request.getEmail()).isPresent()) {
             return "Email already registered!";
+        }
+
+        if (!isStrongPassword(request.getPassword())) {
+            return "Weak password! Password must be at least 8 characters and include uppercase, lowercase, number, and special character without spaces.";
         }
 
         User user = new User();
@@ -82,10 +91,20 @@ public class AuthService {
 
         user.setUsername(updatedUser.getUsername());
         user.setEmail(updatedUser.getEmail());
-        user.setPassword(updatedUser.getPassword());
+        if (updatedUser.getPassword() != null && !updatedUser.getPassword().isEmpty()) {
+            if (!isStrongPassword(updatedUser.getPassword())) {
+                throw new IllegalArgumentException(
+                        "Weak password! Password must be at least 8 characters and include uppercase, lowercase, number, and special character without spaces.");
+            }
+            user.setPassword(updatedUser.getPassword());
+        }
         user.setRole(updatedUser.getRole());
 
         return userRepository.save(user);
+    }
+
+    public boolean isStrongPassword(String password) {
+        return password != null && STRONG_PASSWORD_PATTERN.matcher(password).matches();
     }
 
     // ================= DELETE USER =================

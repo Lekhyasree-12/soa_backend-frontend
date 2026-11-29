@@ -5,6 +5,7 @@ C:\Users\lekhy\OneDrive\Desktop\CorporateExpensesAnalysis\budgetanalysisservice\
 C:\Users\lekhy\OneDrive\Desktop\CorporateExpensesAnalysis\budgetanalysisservice\src\main\java\soa\dto\BudgetAlertItem.java
 C:\Users\lekhy\OneDrive\Desktop\CorporateExpensesAnalysis\budgetanalysisservice\src\main\java\soa\dto\BudgetRequest.java
 C:\Users\lekhy\OneDrive\Desktop\CorporateExpensesAnalysis\budgetanalysisservice\src\main\java\soa\dto\CategoryBudgetAnalysis.java
+C:\Users\lekhy\OneDrive\Desktop\CorporateExpensesAnalysis\budgetanalysisservice\src\main\java\soa\dto\CategoryPrediction.java
 C:\Users\lekhy\OneDrive\Desktop\CorporateExpensesAnalysis\budgetanalysisservice\src\main\java\soa\dto\EmployeeCategorySpend.java
 C:\Users\lekhy\OneDrive\Desktop\CorporateExpensesAnalysis\budgetanalysisservice\src\main\java\soa\dto\EmployeeExpenseItem.java
 C:\Users\lekhy\OneDrive\Desktop\CorporateExpensesAnalysis\budgetanalysisservice\src\main\java\soa\dto\EmployeeMonthlySpend.java
@@ -13,6 +14,8 @@ C:\Users\lekhy\OneDrive\Desktop\CorporateExpensesAnalysis\budgetanalysisservice\
 C:\Users\lekhy\OneDrive\Desktop\CorporateExpensesAnalysis\budgetanalysisservice\src\main\java\soa\dto\MonthlyBudgetAnalysisResponse.java
 C:\Users\lekhy\OneDrive\Desktop\CorporateExpensesAnalysis\budgetanalysisservice\src\main\java\soa\dto\MonthlyBudgetBreakdown.java
 C:\Users\lekhy\OneDrive\Desktop\CorporateExpensesAnalysis\budgetanalysisservice\src\main\java\soa\dto\MonthlyComparisonItem.java
+C:\Users\lekhy\OneDrive\Desktop\CorporateExpensesAnalysis\budgetanalysisservice\src\main\java\soa\dto\PredictiveAnalysisResponse.java
+C:\Users\lekhy\OneDrive\Desktop\CorporateExpensesAnalysis\budgetanalysisservice\src\main\java\soa\dto\PredictiveMonthlyPoint.java
 C:\Users\lekhy\OneDrive\Desktop\CorporateExpensesAnalysis\budgetanalysisservice\src\main\java\soa\dto\QuarterlyBudgetBreakdown.java
 C:\Users\lekhy\OneDrive\Desktop\CorporateExpensesAnalysis\budgetanalysisservice\src\main\java\soa\dto\YearComparisonResponse.java
 C:\Users\lekhy\OneDrive\Desktop\CorporateExpensesAnalysis\budgetanalysisservice\src\main\java\soa\dto\YearlyBudgetAnalysisResponse.java
